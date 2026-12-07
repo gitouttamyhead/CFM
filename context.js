@@ -99,6 +99,12 @@
     var isNt = state.testament === 'nt';
     if (els.apocryphaWrap) els.apocryphaWrap.style.display = isNt ? 'inline-flex' : 'none';
     if (els.lede) els.lede.textContent = isNt ? LEDE_NT : LEDE_OT;
+    if (els.backLink) {
+      els.backLink.setAttribute('href', isNt ? 'new-testament.html' : 'old-testament.html');
+      els.backLink.textContent = isNt
+        ? '\u2190 Back to New Testament insights'
+        : '\u2190 Back to Old Testament insights';
+    }
   }
 
   function eraMap() {
@@ -169,6 +175,7 @@
         active[id] = true;
       });
     }
+    renderEraHint();
     els.eraBand.innerHTML = eras
       .map(function (e) {
         var color = eraColorClass(e.id);
@@ -192,7 +199,31 @@
       .join('');
   }
 
+  function renderEraHint() {
+    if (!els.eraHint) return;
+    if (!state.focusEra) {
+      els.eraHint.style.display = 'none';
+      els.eraHint.innerHTML = '';
+      return;
+    }
+    var label = eraLabels([state.focusEra])[0];
+    els.eraHint.style.display = 'flex';
+    els.eraHint.innerHTML =
+      '<span>Highlighting <strong>' +
+      escapeHtml(label) +
+      '</strong>. Items outside it are dimmed.</span>' +
+      '<button type="button" class="timeline-era-clear" data-clear-era="1">Show all</button>';
+  }
+
+  function clearEraFocus() {
+    state.focusEra = null;
+    var entity = findEntity(state.selectedId) || firstEntity();
+    renderEraBand(entity);
+    renderTrack();
+  }
+
   function renderTrack() {
+    var prevScroll = els.scroller.scrollLeft;
     var entities = currentEntities();
     var html = entities
       .map(function (e) {
@@ -238,6 +269,31 @@
       })
       .join('');
     els.scroller.innerHTML = html;
+    // Re-rendering rebuilds every node; keep the strip where the reader left it.
+    els.scroller.scrollLeft = prevScroll;
+  }
+
+  /**
+   * Scroll only the timeline strip (never the whole page).
+   * align 'start' parks the node near the left edge so what follows it is visible.
+   */
+  function scrollNodeIntoView(btn, align) {
+    var sc = els.scroller;
+    if (!btn || !sc) return;
+    var b = btn.getBoundingClientRect();
+    var s = sc.getBoundingClientRect();
+    var delta =
+      align === 'start'
+        ? b.left - s.left - 24
+        : b.left - s.left - (s.width - b.width) / 2;
+    var left = Math.max(0, sc.scrollLeft + delta);
+    var reduce =
+      window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (sc.scrollTo) {
+      sc.scrollTo({ left: left, behavior: reduce ? 'auto' : 'smooth' });
+    } else {
+      sc.scrollLeft = left;
+    }
   }
 
   function renderPanel(entity) {
@@ -334,18 +390,19 @@
       otherNote;
   }
 
-  function selectEntity(id, scrollIntoView) {
+  /** scrollMode: falsy = don't scroll, true = center the node, 'start' = park it near the left. */
+  function selectEntity(id, scrollMode) {
     var entity = findEntity(id) || firstEntity();
     if (!entity) return;
     state.selectedId = entity.id;
     renderEraBand(entity);
     renderTrack();
     renderPanel(entity);
-    if (scrollIntoView) {
-      var btn = els.scroller.querySelector('[data-id="' + entity.id + '"]');
-      if (btn && btn.scrollIntoView) {
-        btn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
-      }
+    if (scrollMode) {
+      scrollNodeIntoView(
+        els.scroller.querySelector('[data-id="' + entity.id + '"]'),
+        scrollMode === 'start' ? 'start' : 'center'
+      );
     }
     try {
       var url = new URL(window.location.href);
@@ -358,29 +415,39 @@
     }
   }
 
-  function jumpToEra(eraId) {
-    state.focusEra = eraId;
+  /**
+   * First item that belongs to an era, in current timeline order.
+   * "Belongs" = the era is the item's primary era (eras[0]); items that merely
+   * span the era (e.g. Daniel across Babylonian/Persian) only count if nothing
+   * else does. Prophets win over events/books where the era has any.
+   */
+  function pickEraTarget(eraId) {
     var list = currentEntities();
-    var match = null;
-    for (var i = 0; i < list.length; i++) {
-      if (list[i].eras && list[i].eras.indexOf(eraId) >= 0) {
-        match = list[i];
-        break;
-      }
+    var pool = list.filter(function (e) {
+      return primaryEraId(e) === eraId;
+    });
+    if (!pool.length) {
+      pool = list.filter(function (e) {
+        return e.eras && e.eras.indexOf(eraId) >= 0;
+      });
     }
-    if (match) {
-      selectEntity(match.id, true);
+    for (var i = 0; i < pool.length; i++) {
+      if (pool[i].type === 'prophet') return pool[i];
+    }
+    return pool[0] || null;
+  }
+
+  function jumpToEra(eraId) {
+    // Focus stays on (items outside the era dimmed) until the reader picks an item,
+    // switches testament, or taps "Show all". No timers.
+    state.focusEra = eraId;
+    var target = pickEraTarget(eraId);
+    if (target) {
+      selectEntity(target.id, 'start');
     } else {
       renderEraBand(findEntity(state.selectedId) || firstEntity());
       renderTrack();
     }
-    // Clear dimming after a moment so the full timeline stays usable
-    window.clearTimeout(jumpToEra._t);
-    jumpToEra._t = window.setTimeout(function () {
-      state.focusEra = null;
-      renderEraBand(findEntity(state.selectedId) || firstEntity());
-      renderTrack();
-    }, 3500);
   }
 
   function setTestament(testament) {
@@ -444,6 +511,11 @@
       if (!chip) return;
       jumpToEra(chip.getAttribute('data-era'));
     });
+    if (els.eraHint) {
+      els.eraHint.addEventListener('click', function (ev) {
+        if (ev.target.closest('[data-clear-era]')) clearEraFocus();
+      });
+    }
   }
 
   function parseQuery() {
@@ -471,6 +543,8 @@
   function init() {
     els.container = $('timelineMain');
     els.eraBand = $('timelineEraBand');
+    els.eraHint = $('timelineEraHint');
+    els.backLink = $('timelineBackLink');
     els.scroller = $('timelineScroller');
     els.panel = $('timelinePanel');
     els.btnOt = $('timelineOtBtn');

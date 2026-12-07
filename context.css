@@ -75,6 +75,39 @@
     margin-bottom: 10px;
 }
 
+.timeline-back {
+    display: inline-block;
+    margin-bottom: 8px;
+    font-size: 0.9rem;
+    color: #5a6a7a;
+    text-decoration: none;
+}
+
+.timeline-back:hover,
+.timeline-back:focus-visible {
+    color: #2c3e50;
+    text-decoration: underline;
+}
+
+.timeline-era-hint {
+    align-items: center;
+    gap: 10px;
+    margin: -2px 0 10px;
+    font-size: 0.82rem;
+    color: #5a6a7a;
+}
+
+.timeline-era-clear {
+    font: inherit;
+    font-weight: 600;
+    color: #2c3e50;
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+    text-decoration: underline;
+}
+
 .timeline-era-chip {
     font-size: 0.75rem;
     letter-spacing: 0.02em;

@@ -4,6 +4,20 @@
     max-width: 980px;
 }
 
+.bom-back {
+    display: inline-block;
+    margin-bottom: 8px;
+    font-size: 0.9rem;
+    color: #5a6a7a;
+    text-decoration: none;
+}
+
+.bom-back:hover,
+.bom-back:focus-visible {
+    color: #2c3e50;
+    text-decoration: underline;
+}
+
 .bom-lede {
     text-align: center;
     color: #5a6a7a;
