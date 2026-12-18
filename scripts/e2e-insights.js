@@ -51,6 +51,16 @@ function buildFirebaseStub(seed, role) {
     };
   }
 
+  function isInsightCol(name) {
+    return name === 'insights' || name === 'gospelInsights' || name === 'otherInsights';
+  }
+  function canEdit() { return role === 'admin' || role === 'editor'; }
+  function denied() {
+    var err = new Error('Missing or insufficient permissions.');
+    err.code = 'permission-denied';
+    return Promise.reject(err);
+  }
+
   function makeQuery(collName, filters, order, lim, afterId) {
     return {
       where: function (field, op, value) {
@@ -66,6 +76,13 @@ function buildFirebaseStub(seed, role) {
         return makeQuery(collName, filters, order, lim, docSnap && docSnap.id);
       },
       get: function () {
+        // Mirror strict firestore.rules: non-editors must filter to status == 'published'.
+        if (isInsightCol(collName) && !canEdit()) {
+          var hasPublishedFilter = filters.some(function (f) {
+            return f.field === 'status' && f.op === '==' && f.value === 'published';
+          });
+          if (!hasPublishedFilter) return denied();
+        }
         var coll = store[collName] || {};
         var rows = Object.keys(coll).map(function (id) { return { id: id, data: coll[id] }; });
         filters.forEach(function (f) {
@@ -122,7 +139,11 @@ function buildFirebaseStub(seed, role) {
             if (name === 'users' && id === user.uid) {
               return Promise.resolve(makeDocSnap(id, { role: role, name: 'Tester', email: user.email }));
             }
-            return Promise.resolve(makeDocSnap(id, store[name][id]));
+            var data = store[name][id];
+            if (isInsightCol(name) && !canEdit() && data && data.status !== 'published') {
+              return denied();
+            }
+            return Promise.resolve(makeDocSnap(id, data));
           },
           set: function (data) {
             store[name][id] = applyUpdate({}, data);
@@ -218,7 +239,10 @@ const SAMPLE_SEED = {
       summary: 'Short summary',
       tags: ['malachi', 'tithing'],
       category: 'Old Testament',
+      status: 'published',
       created: 2000,
+      viewCount: 12,
+      lastViewedAt: 2500,
       relatedTo: null,
       relatedInsights: ['ot-sub'],
     },
@@ -227,6 +251,7 @@ const SAMPLE_SEED = {
       content: '<p>Sub body</p>',
       tags: ['tithing'],
       category: 'Scripture', // matches real detail-page behavior: fetched by ID chunk
+      status: 'published',
       created: 1500,
       relatedTo: 'ot-main',
     },
@@ -235,6 +260,7 @@ const SAMPLE_SEED = {
       content: '<p>NT body</p>',
       tags: ['nt'],
       category: 'New Testament',
+      status: 'published',
       created: 1000,
       relatedTo: null,
       relatedInsights: [],
@@ -246,6 +272,7 @@ const SAMPLE_SEED = {
       content: '<p>Grace body</p>',
       tags: ['grace'],
       category: 'Gospel Topics',
+      status: 'published',
       created: 2000,
       relatedTo: null,
     },
@@ -254,6 +281,7 @@ const SAMPLE_SEED = {
       content: '<p>Sub grace</p>',
       tags: ['grace'],
       category: 'Gospel Topics',
+      status: 'published',
       created: 1000,
       relatedTo: 'g-main',
     },
@@ -264,11 +292,50 @@ const SAMPLE_SEED = {
       content: '<p>Other body</p>',
       tags: ['study'],
       category: 'Other',
+      status: 'published',
       created: 1000,
       relatedTo: null,
     },
   },
 };
+
+function makeDraftSeed() {
+  const s = JSON.parse(JSON.stringify(SAMPLE_SEED));
+  s.insights['ot-main'].relatedInsights.push('ot-sub-draft');
+  s.insights['ot-sub-draft'] = {
+    title: 'Upcoming Sub Draft',
+    content: '<p>Not ready yet</p>',
+    tags: ['tithing'],
+    category: 'Scripture',
+    status: 'draft',
+    created: 2100,
+    relatedTo: 'ot-main',
+  };
+  s.insights['ot-draft'] = {
+    title: 'Future Week Draft',
+    content: '<p>Secret draft</p>',
+    summary: 'WIP',
+    tags: ['future'],
+    category: 'Old Testament',
+    status: 'draft',
+    created: 3000,
+    updatedAt: 3200,
+    viewCount: 99,
+    lastViewedAt: 3100,
+    relatedTo: null,
+    relatedInsights: ['ot-draft-child-pub'],
+  };
+  s.insights['ot-draft-child-pub'] = {
+    title: 'Child Of Draft Parent',
+    content: '<p>Attached to a draft parent</p>',
+    tags: ['future'],
+    category: 'Old Testament',
+    status: 'published',
+    created: 4000,
+    relatedTo: 'ot-draft',
+  };
+  return s;
+}
 
 test('Scripture listing renders main insight and fetches relatedInsights child by ID', async (h) => {
   const page = await openPage(h, '/old-testament.html', SAMPLE_SEED, 'admin');
@@ -397,6 +464,174 @@ test('Detail page Create Related Insight saves and attaches to parent', async (h
   await page.waitForTimeout(150);
   const refs = await page.evaluate(() => window.__store.insights['ot-main'].relatedInsights);
   assert.strictEqual(refs.length, 2);
+  noErrors(page);
+});
+
+test('Admin can save a new insight as draft, sees badge, and quick-publishes with fresh created timestamp', async (h) => {
+  const page = await openPage(h, '/other.html', SAMPLE_SEED, 'admin');
+  await page.waitForSelector('.main-insight');
+  await page.click('#addInsightBtn');
+  await page.waitForTimeout(50);
+  await page.fill('#insightTitle', 'WIP Lesson');
+  await page.evaluate(() => window.tinymce.get('quillEditor').setContent('<p>Draft body</p>'));
+  await page.click('#saveDraftBtn');
+  await page.waitForTimeout(150);
+
+  const listText = await page.innerText('#insights-list');
+  assert.match(listText, /WIP Lesson/);
+  assert.strictEqual(await page.locator('.insight-card--draft').count(), 1);
+  const createdBefore = await page.evaluate(() => {
+    const doc = Object.values(window.__store.otherInsights).find((d) => d.title === 'WIP Lesson');
+    return { status: doc.status, created: doc.created };
+  });
+  assert.strictEqual(createdBefore.status, 'draft');
+
+  // Bump stub clock forward by waiting briefly before publishing
+  await page.waitForTimeout(15);
+  await page.click('.insight-card--draft button[data-action="publish"]');
+  await page.waitForTimeout(150);
+  assert.strictEqual(await page.locator('.insight-card--draft').count(), 0);
+  const after = await page.evaluate(() => {
+    const doc = Object.values(window.__store.otherInsights).find((d) => d.title === 'WIP Lesson');
+    return { status: doc.status, created: doc.created };
+  });
+  assert.strictEqual(after.status, 'published');
+  assert.ok(after.created !== createdBefore.created, 'publish should stamp fresh created timestamp');
+  noErrors(page);
+});
+
+test('Editing a published insight preserves created timestamp; Move to Draft unpublishes', async (h) => {
+  const page = await openPage(h, '/old-testament.html', SAMPLE_SEED, 'admin');
+  await page.waitForSelector('.main-insight');
+  await page.click('.main-insight button[data-action="edit"]');
+  await page.waitForSelector('#insightModal[style*="block"]');
+  assert.strictEqual((await page.textContent('#publishInsightBtn')).trim(), 'Update');
+  assert.strictEqual((await page.textContent('#saveDraftBtn')).trim(), 'Move to Draft');
+
+  await page.fill('#insightTitle', 'Malachi Edited');
+  await page.click('#publishInsightBtn');
+  await page.waitForTimeout(150);
+  const edited = await page.evaluate(() => window.__store.insights['ot-main']);
+  assert.strictEqual(edited.title, 'Malachi Edited');
+  assert.strictEqual(edited.status, 'published');
+  assert.strictEqual(edited.created, 2000, 'editing published doc must preserve original created timestamp');
+  assert.ok(edited.updatedAt, 'editing published doc should set updatedAt');
+
+  await page.click('.main-insight button[data-action="edit"]');
+  await page.waitForSelector('#insightModal[style*="block"]');
+  await page.click('#saveDraftBtn');
+  await page.waitForTimeout(150);
+  const moved = await page.evaluate(() => window.__store.insights['ot-main']);
+  assert.strictEqual(moved.status, 'draft');
+  assert.strictEqual(moved.created, 2000, 'moving published doc to draft must preserve created timestamp');
+  noErrors(page);
+});
+
+test('Listing hides draft main, draft sub, and draft-parent child from regular users (strict rules)', async (h) => {
+  const page = await openPage(h, '/old-testament.html', makeDraftSeed(), 'user');
+  await page.waitForSelector('.main-insight');
+  await page.waitForTimeout(150);
+  const text = await page.innerText('#insights-list');
+  assert.match(text, /Malachi Overview/);
+  assert.match(text, /Windows of Heaven/);
+  assert.doesNotMatch(text, /Future Week Draft/);
+  assert.doesNotMatch(text, /Upcoming Sub Draft/);
+  assert.doesNotMatch(text, /Child Of Draft Parent/);
+  assert.strictEqual(await page.locator('.draft-badge').count(), 0);
+  noErrors(page);
+});
+
+test('Detail page blocks draft & child-of-draft for users; lets admin publish and save draft related', async (h) => {
+  const userDraft = await openPage(h, '/insight-scripture.html?id=ot-draft&collection=insights', makeDraftSeed(), 'user');
+  await userDraft.waitForFunction(() => /not found/i.test(document.body.innerText));
+  assert.doesNotMatch(await userDraft.innerText('body'), /Secret draft/);
+  noErrors(userDraft);
+
+  const userChild = await openPage(h, '/insight-scripture.html?id=ot-draft-child-pub&collection=insights', makeDraftSeed(), 'user');
+  await userChild.waitForFunction(() => /not found/i.test(document.body.innerText));
+  assert.doesNotMatch(await userChild.innerText('body'), /Attached to a draft parent/);
+  noErrors(userChild);
+
+  const adminDraft = await openPage(h, '/insight-scripture.html?id=ot-draft&collection=insights', makeDraftSeed(), 'admin');
+  await adminDraft.waitForSelector('#insightDraftBanner');
+  assert.match(await adminDraft.innerText('#insightTitle'), /Future Week Draft/);
+  // Viewing a draft as admin must not increment viewCount
+  const viewsBefore = await adminDraft.evaluate(() => window.__store.insights['ot-draft'].viewCount);
+  assert.strictEqual(viewsBefore, 99);
+  await adminDraft.click('#detailPublishBtn');
+  await adminDraft.waitForFunction(() => !document.getElementById('insightDraftBanner'));
+  const statusAfter = await adminDraft.evaluate(() => window.__store.insights['ot-draft'].status);
+  assert.strictEqual(statusAfter, 'published');
+
+  // Create related as draft from detail page
+  await adminDraft.click('#createRelatedBtn');
+  await adminDraft.waitForTimeout(50);
+  await adminDraft.fill('#relatedTitle', 'Draft Side Note');
+  await adminDraft.evaluate(() => window.tinymce.get('relatedQuillEditor').setContent('<p>Side</p>'));
+  await adminDraft.click('#saveRelatedDraftBtn');
+  await adminDraft.waitForTimeout(150);
+  const rel = await adminDraft.evaluate(() =>
+    Object.values(window.__store.insights).find((d) => d.title === 'Draft Side Note')
+  );
+  assert.strictEqual(rel.status, 'draft');
+  assert.strictEqual(rel.relatedTo, 'ot-draft');
+  noErrors(adminDraft);
+});
+
+test('search.html hides drafts and child-of-draft from users, shows them with badge to admins', async (h) => {
+  const userPage = await openPage(h, '/search.html', makeDraftSeed(), 'user');
+  await userPage.waitForSelector('#searchInput', { timeout: 5000 }).catch((e) => {
+    throw new Error(e.message + ' | consoleErrors=' + JSON.stringify(userPage.consoleErrors));
+  });
+  await userPage.fill('#searchInput', 'Draft');
+  await userPage.click('#searchBtn');
+  await userPage.waitForFunction(() => !/Searching\.\.\./.test(document.getElementById('searchResults').innerText), null, { timeout: 5000 });
+  const userText = await userPage.innerText('#searchResults');
+  assert.doesNotMatch(userText, /Future Week Draft/);
+  assert.doesNotMatch(userText, /Upcoming Sub Draft/);
+  assert.doesNotMatch(userText, /Child Of Draft Parent/);
+  noErrors(userPage);
+
+  const adminPage = await openPage(h, '/search.html', makeDraftSeed(), 'admin');
+  await adminPage.waitForSelector('#searchInput', { timeout: 5000 });
+  await adminPage.fill('#searchInput', 'Draft');
+  await adminPage.click('#searchBtn');
+  await adminPage.waitForFunction(() => /Future Week Draft/.test(document.getElementById('searchResults').innerText), null, { timeout: 5000 });
+  const adminText = await adminPage.innerText('#searchResults');
+  assert.match(adminText, /Future Week Draft/);
+  assert.ok((await adminPage.locator('#searchResults .draft-badge').count()) >= 1);
+  noErrors(adminPage);
+});
+
+test('index.html Recently Added skips drafts and child-of-draft for all users', async (h) => {
+  for (const role of ['user', 'admin']) {
+    const page = await openPage(h, '/index.html', makeDraftSeed(), role);
+    await page.waitForSelector('#recentlyAddedList', { timeout: 5000 }).catch((e) => {
+      throw new Error(role + ': ' + e.message + ' | consoleErrors=' + JSON.stringify(page.consoleErrors));
+    });
+    await page.waitForFunction(() => /Malachi Overview|Grace/.test(document.getElementById('recentlyAddedList').innerText), null, { timeout: 5000 });
+    const text = await page.innerText('#recentlyAddedList');
+    assert.doesNotMatch(text, /Future Week Draft/, role + ': draft leaked to Recently Added');
+    assert.doesNotMatch(text, /Upcoming Sub Draft/, role + ': sub draft leaked to Recently Added');
+    assert.doesNotMatch(text, /Child Of Draft Parent/, role + ': child of draft leaked to Recently Added');
+    noErrors(page);
+  }
+});
+
+test('admin.html lists Draft Insights and excludes them from view stats', async (h) => {
+  const page = await openPage(h, '/admin.html', makeDraftSeed(), 'admin');
+  await page.waitForSelector('#draftInsightsTable tbody tr', { timeout: 5000 }).catch((e) => {
+    throw new Error(e.message + ' | consoleErrors=' + JSON.stringify(page.consoleErrors));
+  });
+  await page.waitForFunction(() => /Future Week Draft/.test(document.getElementById('draftInsightsTable').innerText), null, { timeout: 5000 });
+  const draftsText = await page.innerText('#draftInsightsTable');
+  assert.match(draftsText, /Future Week Draft/);
+  assert.match(draftsText, /Upcoming Sub Draft/);
+  assert.doesNotMatch(draftsText, /Malachi Overview/);
+
+  const topViewedText = await page.innerText('#topInsightsTable');
+  assert.doesNotMatch(topViewedText, /Future Week Draft/, 'draft must not appear in Most Viewed');
+  assert.match(topViewedText, /Malachi Overview/);
   noErrors(page);
 });
 

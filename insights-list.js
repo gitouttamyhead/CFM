@@ -2,6 +2,12 @@
  * Shared listing + Add/Edit/Delete modal controller for CFM insight category pages.
  * Used by the 5 scripture listing pages (insights collection) plus gospel.html and other.html.
  *
+ * Supports `status: 'draft' | 'published'`:
+ * - Non-editors/admins only query and see `status == 'published'`.
+ * - Editors/admins see drafts with a Draft badge and can Save as Draft, Publish, Update, or Move to Draft.
+ * - `created` is set on creation and when a draft is published for the first time (so editing an
+ *   already-published post does not bump it to the top of Recently Added).
+ *
  * Depends on: window.db, firebase, tinymce, window.ImageUpload, sanitize(), requireAuth(), isEditorOrAdmin().
  */
 (function () {
@@ -19,6 +25,10 @@
             .replace(/'/g, '&#39;')
             .replace(/</g, '&lt;')
             .replace(/>/g, '&gt;');
+    }
+
+    function isDraft(item) {
+        return item && item.status === 'draft';
     }
 
     function init(config) {
@@ -45,6 +55,45 @@
         var allInsights = [];
         var lastDoc = null;
         var editorContentToSet = null;
+        var editingOriginalStatus = null; // null = new, 'draft', or 'published'
+        var pendingSaveStatus = 'published';
+
+        // Wire Publish / Save as Draft buttons into the existing modal form without editing all 7 HTML files.
+        var publishBtn = form.querySelector('button[type="submit"]');
+        var draftBtn = document.createElement('button');
+        draftBtn.type = 'button';
+        draftBtn.id = 'saveDraftBtn';
+        draftBtn.className = 'btn btn-secondary';
+        draftBtn.textContent = 'Save as Draft';
+        draftBtn.style.marginRight = '6px';
+        if (publishBtn) {
+            publishBtn.id = 'publishInsightBtn';
+            publishBtn.textContent = 'Publish';
+            publishBtn.style.marginRight = '6px';
+            form.insertBefore(draftBtn, cancelBtn);
+        }
+
+        function updateModalButtons(originalStatus) {
+            if (originalStatus === 'published') {
+                if (publishBtn) publishBtn.textContent = 'Update';
+                draftBtn.textContent = 'Move to Draft';
+            } else {
+                if (publishBtn) publishBtn.textContent = 'Publish';
+                draftBtn.textContent = 'Save as Draft';
+            }
+        }
+
+        draftBtn.addEventListener('click', function () {
+            pendingSaveStatus = 'draft';
+            if (form.requestSubmit) form.requestSubmit();
+            else form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+        });
+
+        if (publishBtn) {
+            publishBtn.addEventListener('click', function () {
+                pendingSaveStatus = 'published';
+            });
+        }
 
         function canEdit() {
             return currentUserRole === 'admin' || currentUserRole === 'editor';
@@ -106,6 +155,9 @@
             document.getElementById('insightId').value = '';
             document.getElementById('relatedToId').value = '';
             editorContentToSet = null;
+            editingOriginalStatus = null;
+            pendingSaveStatus = 'published';
+            updateModalButtons(null);
         }
 
         cancelBtn.onclick = closeModal;
@@ -131,37 +183,53 @@
 
         function renderInsightsList(insights) {
             insightsList.innerHTML = '';
-            var mainInsights = insights.filter(function (i) {
+            var visible = canEdit()
+                ? insights
+                : insights.filter(function (i) { return !isDraft(i); });
+
+            var mainInsights = visible.filter(function (i) {
                 return childMode === 'relatedInsights' ? !i.relatedTo && !i.parentId : !i.relatedTo;
             });
 
+            if (mainInsights.length === 0) {
+                insightsList.innerHTML = '<p>No insights found for this category.</p>';
+                return;
+            }
+
             mainInsights.forEach(function (mainInsight) {
                 var mainId = escapeAttr(mainInsight.id);
+                var mainIsDraft = isDraft(mainInsight);
                 var mainCard = document.createElement('div');
-                mainCard.className = 'insight-card main-insight';
+                mainCard.className = 'insight-card main-insight' + (mainIsDraft ? ' insight-card--draft' : '');
+                var draftBadge = mainIsDraft ? '<span class="draft-badge">Draft</span>' : '';
                 var adminControls = '';
                 if (canEdit()) {
+                    var quickPublish = mainIsDraft
+                        ? '<button type="button" class="btn" data-action="publish" data-id="' + mainId + '">Publish</button>'
+                        : '';
                     adminControls =
                         '<div class="insight-actions">' +
                         '<button type="button" class="btn" data-action="edit" data-id="' + mainId + '">Edit</button>' +
+                        quickPublish +
                         '<button type="button" class="btn" data-action="delete" data-id="' + mainId + '">Delete</button>' +
                         '<button type="button" class="btn" data-action="add-related" data-id="' + mainId + '">Add Related Insight</button>' +
                         '</div>';
                 }
                 mainCard.innerHTML =
                     '<a href="' + escapeAttr(detailHref(mainInsight.id)) + '" class="insight-link">' +
-                    '<div class="insight-title">' + sanitize(mainInsight.title) + '</div>' +
+                    '<div class="insight-title">' + sanitize(mainInsight.title) + draftBadge + '</div>' +
                     '</a>' +
                     adminControls;
                 insightsList.appendChild(mainCard);
 
-                var subInsights = getChildInsights(mainInsight, insights);
+                var subInsights = getChildInsights(mainInsight, visible);
                 if (subInsights.length > 0) {
                     var subContainer = document.createElement('div');
                     subContainer.className = 'sub-insights-list';
                     var subHTML = '<h4>Related Insights:</h4><ul>';
                     subInsights.forEach(function (sub) {
                         var subId = escapeAttr(sub.id);
+                        var subDraftBadge = isDraft(sub) ? '<span class="draft-badge">Draft</span>' : '';
                         var subAdminControls = '';
                         if (canEdit()) {
                             subAdminControls =
@@ -172,7 +240,7 @@
                         }
                         subHTML +=
                             '<li><a href="' + escapeAttr(detailHref(sub.id)) + '">' +
-                            sanitize(sub.title) + '</a>' + subAdminControls + '</li>';
+                            sanitize(sub.title) + subDraftBadge + '</a>' + subAdminControls + '</li>';
                     });
                     subHTML += '</ul>';
                     subContainer.innerHTML = subHTML;
@@ -200,10 +268,13 @@
             var CHUNK_SIZE = 10;
             for (var i = 0; i < uniqueIds.length; i += CHUNK_SIZE) {
                 var chunk = uniqueIds.slice(i, i + CHUNK_SIZE);
-                var subSnap = await db
+                var subQuery = db
                     .collection(collectionName)
-                    .where(firebase.firestore.FieldPath.documentId(), 'in', chunk)
-                    .get();
+                    .where(firebase.firestore.FieldPath.documentId(), 'in', chunk);
+                if (!canEdit()) {
+                    subQuery = subQuery.where('status', '==', 'published');
+                }
+                var subSnap = await subQuery.get();
                 subSnap.forEach(function (doc) {
                     if (!allInsights.some(function (item) { return item.id === doc.id; })) {
                         allInsights.push(Object.assign({ id: doc.id }, doc.data()));
@@ -226,6 +297,9 @@
                 var query = db.collection(collectionName);
                 if (filterByCategory) {
                     query = query.where('category', '==', category);
+                }
+                if (!canEdit()) {
+                    query = query.where('status', '==', 'published');
                 }
                 query = query.orderBy('created', 'desc');
                 if (paginate) {
@@ -271,6 +345,9 @@
             document.getElementById('insightId').value = '';
             document.getElementById('relatedToId').value = parentId;
             editorContentToSet = '';
+            editingOriginalStatus = null;
+            pendingSaveStatus = 'published';
+            updateModalButtons(null);
             openModal();
         }
 
@@ -280,6 +357,9 @@
             if (doc.exists) {
                 var data = doc.data();
                 editorContentToSet = data.content || '';
+                editingOriginalStatus = isDraft(data) ? 'draft' : 'published';
+                pendingSaveStatus = editingOriginalStatus;
+                updateModalButtons(editingOriginalStatus);
                 openModal();
                 document.getElementById('insightId').value = id;
                 document.getElementById('relatedToId').value = data.relatedTo || '';
@@ -289,6 +369,20 @@
                 if (tagsEl) {
                     tagsEl.value = Array.isArray(data.tags) ? data.tags.join(', ') : (data.tags || '');
                 }
+            }
+        }
+
+        async function publishInsight(id) {
+            try {
+                await db.collection(collectionName).doc(id).update({
+                    status: 'published',
+                    created: firebase.firestore.FieldValue.serverTimestamp(),
+                    updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+                });
+                fetchInsights(false);
+            } catch (err) {
+                console.error('Error publishing insight:', err);
+                alert('Failed to publish insight. ' + err.message);
             }
         }
 
@@ -329,6 +423,7 @@
         window.openAddRelatedModal = openAddRelatedModal;
         window.editInsight = editInsight;
         window.deleteInsight = deleteInsight;
+        window.publishInsight = publishInsight;
 
         if (loadMoreBtn) {
             loadMoreBtn.addEventListener('click', function () {
@@ -342,6 +437,9 @@
             document.getElementById('insightId').value = '';
             document.getElementById('relatedToId').value = '';
             editorContentToSet = '';
+            editingOriginalStatus = null;
+            pendingSaveStatus = 'published';
+            updateModalButtons(null);
             openModal();
         };
 
@@ -353,6 +451,7 @@
             if (action === 'edit') editInsight(id);
             else if (action === 'delete') deleteInsight(id);
             else if (action === 'add-related') openAddRelatedModal(id);
+            else if (action === 'publish') publishInsight(id);
         });
 
         form.addEventListener('submit', async function (e) {
@@ -371,18 +470,28 @@
                 .map(function (t) { return t.trim(); })
                 .filter(Boolean);
 
+            var targetStatus = pendingSaveStatus === 'draft' ? 'draft' : 'published';
+            var isNewInsight = !id;
+            var now = firebase.firestore.FieldValue.serverTimestamp();
+
             var insightData = {
                 title: document.getElementById('insightTitle').value,
                 content: editorContent,
                 summary: document.getElementById('insightSummary').value,
                 tags: tags,
-                created: firebase.firestore.FieldValue.serverTimestamp(),
+                status: targetStatus,
+                updatedAt: now,
                 relatedTo: relatedToId || null,
                 category: category
             };
 
+            // Stamp `created` only on new docs or when a draft is published, so editing
+            // an already-published insight does not bump it to the top of Recently Added.
+            if (isNewInsight || (editingOriginalStatus === 'draft' && targetStatus === 'published')) {
+                insightData.created = now;
+            }
+
             var insightId = id;
-            var isNewInsight = !id;
 
             try {
                 if (id) {

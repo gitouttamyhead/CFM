@@ -2,6 +2,12 @@
  * Shared detail-page controller for CFM insight views (insight-scripture.html,
  * insight-gospel.html, insight-other.html).
  *
+ * Supports `status: 'draft' | 'published'`:
+ * - Non-editors/admins cannot view drafts (and permission-denied renders as "Insight not found").
+ * - Editors/admins see a Draft badge/banner with a quick Publish button, and views on drafts
+ *   do not increment analytics counters.
+ * - Create Related Insight modal offers both Publish and Save as Draft.
+ *
  * Depends on: window.db, firebase, tinymce, window.ImageUpload, sanitize(),
  * requireAuth(), isEditorOrAdmin(), and optional window.CFMAnalytics.
  */
@@ -25,8 +31,81 @@
         var createRelatedBtn = document.getElementById('createRelatedBtn');
         var printBtn = document.getElementById('printBtn');
 
+        var currentUserRole = null;
+        var pendingRelatedStatus = 'published';
+
+        function canEdit() {
+            return currentUserRole === 'admin' || currentUserRole === 'editor';
+        }
+
+        // Inject Save as Draft button next to Publish in the Create Related modal.
+        if (relatedForm) {
+            var relatedPublishBtn = relatedForm.querySelector('button[type="submit"]');
+            var relatedDraftBtn = document.createElement('button');
+            relatedDraftBtn.type = 'button';
+            relatedDraftBtn.id = 'saveRelatedDraftBtn';
+            relatedDraftBtn.className = 'btn btn-secondary';
+            relatedDraftBtn.textContent = 'Save as Draft';
+            relatedDraftBtn.style.marginRight = '6px';
+            if (relatedPublishBtn) {
+                relatedPublishBtn.id = 'publishRelatedBtn';
+                relatedPublishBtn.textContent = 'Publish';
+                relatedPublishBtn.style.marginRight = '6px';
+                relatedForm.insertBefore(relatedDraftBtn, cancelRelatedBtn);
+                relatedPublishBtn.addEventListener('click', function () {
+                    pendingRelatedStatus = 'published';
+                });
+            }
+            relatedDraftBtn.addEventListener('click', function () {
+                pendingRelatedStatus = 'draft';
+                if (relatedForm.requestSubmit) relatedForm.requestSubmit();
+                else relatedForm.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+            });
+        }
+
+        function removeDraftBanner() {
+            var existing = document.getElementById('insightDraftBanner');
+            if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+        }
+
+        function showDraftBanner(id, collection) {
+            removeDraftBanner();
+            var banner = document.createElement('div');
+            banner.id = 'insightDraftBanner';
+            banner.className = 'draft-banner';
+            banner.innerHTML =
+                '<span><strong>Draft</strong> — only visible to editors and admins.</span>' +
+                '<button type="button" class="btn" id="detailPublishBtn">Publish now</button>';
+            insightTitle.parentNode.insertBefore(banner, insightTitle);
+            var btn = document.getElementById('detailPublishBtn');
+            if (btn) {
+                btn.addEventListener('click', async function () {
+                    try {
+                        var now = firebase.firestore.FieldValue.serverTimestamp();
+                        await db.collection(collection).doc(id).update({
+                            status: 'published',
+                            created: now,
+                            updatedAt: now
+                        });
+                        fetchInsight(id, collection);
+                    } catch (err) {
+                        console.error('Error publishing insight:', err);
+                        alert('Failed to publish insight. ' + err.message);
+                    }
+                });
+            }
+        }
+
+        function showNotFound() {
+            removeDraftBanner();
+            insightTitle.textContent = 'Insight not found';
+            insightContent.innerHTML =
+                '<p>The requested insight could not be found. It may have been moved or deleted.</p>';
+        }
+
         function openRelatedModal() {
             window.lastRelatedInsightContent = null;
+            pendingRelatedStatus = 'published';
             if (window.tinymce && tinymce.get('relatedQuillEditor')) {
                 tinymce.get('relatedQuillEditor').remove();
             }
@@ -65,6 +144,7 @@
             if (window.tinymce && tinymce.get('relatedQuillEditor')) {
                 tinymce.get('relatedQuillEditor').remove();
             }
+            pendingRelatedStatus = 'published';
         }
 
         if (cancelRelatedBtn) {
@@ -90,11 +170,15 @@
                     .map(function (t) { return t.trim(); })
                     .filter(Boolean);
 
+                var status = pendingRelatedStatus === 'draft' ? 'draft' : 'published';
+                var now = firebase.firestore.FieldValue.serverTimestamp();
                 var insightData = {
                     title: document.getElementById('relatedTitle').value,
                     content: editorContent,
                     tags: tags,
-                    created: firebase.firestore.FieldValue.serverTimestamp(),
+                    status: status,
+                    created: now,
+                    updatedAt: now,
                     relatedTo: parentId,
                     category: categoryForCollection(collectionName)
                 };
@@ -110,30 +194,59 @@
                     return;
                 }
                 closeRelatedModal();
-                alert('Related insight created successfully!');
+                alert(status === 'draft' ? 'Related draft saved!' : 'Related insight created successfully!');
                 fetchInsight(parentId, collectionName);
             });
         }
 
         async function fetchInsight(id, collection) {
+            removeDraftBanner();
             insightTitle.textContent = '';
             insightContent.innerHTML = '<p class="loading-message">Loading...</p>';
             try {
                 var docRef = db.collection(collection).doc(id);
                 var doc = await docRef.get();
-                if (doc.exists) {
-                    var insight = doc.data();
-                    insightTitle.textContent = insight.title;
-                    insightContent.innerHTML = sanitize(insight.content);
-                    if (window.CFMAnalytics) {
-                        window.CFMAnalytics.recordInsightView(collection, id);
+                if (!doc.exists) {
+                    showNotFound();
+                    return;
+                }
+                var insight = doc.data();
+                var draft = insight.status === 'draft';
+                if (draft && !canEdit()) {
+                    showNotFound();
+                    return;
+                }
+                if (!canEdit() && insight.relatedTo) {
+                    try {
+                        var parentDoc = await db.collection(collection).doc(insight.relatedTo).get();
+                        if (!parentDoc.exists || parentDoc.data().status === 'draft') {
+                            showNotFound();
+                            return;
+                        }
+                    } catch (parentErr) {
+                        if (parentErr && parentErr.code === 'permission-denied') {
+                            showNotFound();
+                            return;
+                        }
                     }
-                } else {
-                    insightTitle.textContent = 'Insight not found';
-                    insightContent.innerHTML =
-                        '<p>The requested insight could not be found. It may have been moved or deleted.</p>';
+                }
+                insightTitle.textContent = insight.title;
+                if (draft && canEdit()) {
+                    var badge = document.createElement('span');
+                    badge.className = 'draft-badge';
+                    badge.textContent = 'Draft';
+                    insightTitle.appendChild(badge);
+                    showDraftBanner(id, collection);
+                }
+                insightContent.innerHTML = sanitize(insight.content);
+                if (!draft && window.CFMAnalytics) {
+                    window.CFMAnalytics.recordInsightView(collection, id);
                 }
             } catch (err) {
+                if (err && err.code === 'permission-denied') {
+                    showNotFound();
+                    return;
+                }
                 console.error('Error loading insight:', err);
                 insightTitle.textContent = 'Something went wrong';
                 insightContent.innerHTML =
@@ -150,6 +263,7 @@
         container.style.display = 'none';
         requireAuth().then(function (authResult) {
             var role = authResult && authResult.role;
+            currentUserRole = role || null;
             container.style.display = 'block';
             if (isEditorOrAdmin(role) && createRelatedBtn) {
                 createRelatedBtn.style.display = 'block';

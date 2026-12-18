@@ -179,3 +179,39 @@ h1 {
     max-width: 100%;
     height: auto;
 }
+
+/* Draft insight indicators (visible to editors/admins only) */
+.draft-badge {
+    display: inline-block;
+    margin-left: 8px;
+    padding: 2px 7px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: #7a4f01;
+    background: #fef3c7;
+    border: 1px solid #f59e0b;
+    border-radius: 999px;
+    vertical-align: middle;
+}
+
+.insight-card--draft {
+    border-left: 4px solid #f59e0b;
+    background: #fffdf5;
+}
+
+.draft-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    margin-bottom: 16px;
+    background: #fef3c7;
+    border: 1px solid #f59e0b;
+    border-radius: 8px;
+    color: #7a4f01;
+    font-size: 0.92rem;
+}

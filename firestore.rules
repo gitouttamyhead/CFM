@@ -128,31 +128,31 @@ service cloud.firestore {
 
     match /insights/{docId} {
 
-      allow read: if request.auth != null;
+      allow read: if request.auth != null && (isEditorOrAdmin() || resource.data.status == 'published');
 
       allow create, delete: if isEditorOrAdmin();
 
-      allow update: if isEditorOrAdmin() || isViewStatsUpdate();
+      allow update: if isEditorOrAdmin() || (request.auth != null && resource.data.status == 'published' && isViewStatsUpdate());
 
     }
 
     match /gospelInsights/{docId} {
 
-      allow read: if request.auth != null;
+      allow read: if request.auth != null && (isEditorOrAdmin() || resource.data.status == 'published');
 
       allow create, delete: if isEditorOrAdmin();
 
-      allow update: if isEditorOrAdmin() || isViewStatsUpdate();
+      allow update: if isEditorOrAdmin() || (request.auth != null && resource.data.status == 'published' && isViewStatsUpdate());
 
     }
 
     match /otherInsights/{docId} {
 
-      allow read: if request.auth != null;
+      allow read: if request.auth != null && (isEditorOrAdmin() || resource.data.status == 'published');
 
       allow create, delete: if isEditorOrAdmin();
 
-      allow update: if isEditorOrAdmin() || isViewStatsUpdate();
+      allow update: if isEditorOrAdmin() || (request.auth != null && resource.data.status == 'published' && isViewStatsUpdate());
 
     }
 

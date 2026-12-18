@@ -41,6 +41,15 @@
         <div class="container" id="admin-section" style="display:none;">
             <h1>Admin Dashboard</h1>
 
+            <h2>Draft Insights</h2>
+            <p class="usage-meta">Unpublished main and related insights across all categories (visible to editors and admins only).</p>
+            <table class="usage-table" id="draftInsightsTable" style="margin-bottom: 32px;">
+                <thead>
+                    <tr><th>Title</th><th>Category</th><th>Type</th><th>Last updated</th></tr>
+                </thead>
+                <tbody><tr><td colspan="4">Loading…</td></tr></tbody>
+            </table>
+
             <h2>Usage Overview</h2>
             <p class="usage-meta">Aggregate counts only — no per-user reading history. Helps prioritize features and content.</p>
             <div class="stats-grid" id="usageStatsGrid">
@@ -200,22 +209,47 @@
                     if (d >= thirtyDaysAgo) activeUsers += 1;
                 });
 
-                const insights = [];
+                const allInsights = [];
                 collectionSnaps.forEach((snap, i) => {
                     const collection = INSIGHT_COLLECTIONS[i].name;
                     snap.forEach(doc => {
                         const data = doc.data();
-                        insights.push({
+                        allInsights.push({
                             id: doc.id,
                             collection: collection,
                             title: data.title || 'Untitled',
                             category: data.category,
+                            status: data.status || 'published',
+                            relatedTo: data.relatedTo || null,
                             created: data.created,
+                            updatedAt: data.updatedAt || data.created,
                             viewCount: data.viewCount || 0,
                             lastViewedAt: data.lastViewedAt || null
                         });
                     });
                 });
+
+                const drafts = allInsights
+                    .filter(item => item.status === 'draft')
+                    .sort((a, b) => {
+                        const at = a.updatedAt ? (a.updatedAt.toDate ? a.updatedAt.toDate().getTime() : new Date(a.updatedAt).getTime()) : 0;
+                        const bt = b.updatedAt ? (b.updatedAt.toDate ? b.updatedAt.toDate().getTime() : new Date(b.updatedAt).getTime()) : 0;
+                        return bt - at;
+                    });
+                const draftsBody = document.querySelector('#draftInsightsTable tbody');
+                if (draftsBody) {
+                    draftsBody.innerHTML = drafts.length === 0
+                        ? '<tr><td colspan="4">No drafts right now.</td></tr>'
+                        : drafts.map(item => `<tr>
+                            <td><a href="${getDetailPageUrl(item)}">${escapeHtml(item.title)}</a><span class="draft-badge">Draft</span></td>
+                            <td>${escapeHtml(getCategoryLabel(item))}</td>
+                            <td>${item.relatedTo ? 'Related' : 'Main'}</td>
+                            <td>${formatDate(item.updatedAt)}</td>
+                        </tr>`).join('');
+                }
+
+                // Keep unpublished drafts out of usage stats and view tables
+                const insights = allInsights.filter(item => item.status !== 'draft');
 
                 const totalViews = insights.reduce((sum, item) => sum + item.viewCount, 0);
                 const recentInsights = insights.filter(item => isRecentInsight(item.created));
