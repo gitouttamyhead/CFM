@@ -89,9 +89,14 @@ async function newPage(browser, baseUrl, options) {
 
   await page.route('**/*', (route) => {
     const url = route.request().url();
+    if (opts.onRoute && opts.onRoute(route, url) === true) return;
     if (url.startsWith(baseUrl)) {
-      if (url.split('?')[0].endsWith('/firebase-config.js')) {
-        return route.fulfill({ contentType: 'application/javascript', body: FIREBASE_CONFIG_STUB });
+      const clean = url.split('?')[0];
+      if (clean.endsWith('/firebase-config.js')) {
+        return route.fulfill({
+          contentType: 'application/javascript',
+          body: opts.firebaseStub || FIREBASE_CONFIG_STUB,
+        });
       }
       return route.continue();
     }

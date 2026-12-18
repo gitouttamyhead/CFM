@@ -51,7 +51,7 @@
             <div class="note-line"></div>
         </div>
     </div>
-    
+
     <!-- Related Insight Modal -->
     <div id="relatedModal" class="modal">
         <div class="modal-content modal-content--wide">
@@ -60,12 +60,13 @@
                 <input type="text" id="relatedTitle" placeholder="Title" required style="width:100%;margin-bottom:10px;">
                 <div id="relatedQuillEditor" style="height:400px;margin-bottom:20px;"></div>
                 <input type="text" id="relatedTags" placeholder="Tags (comma separated)" style="width:100%;margin-bottom:10px;">
-<button type="submit" class="btn">Save Related Insight</button>
+                <button type="submit" class="btn">Save Related Insight</button>
                 <button type="button" class="btn" id="cancelRelatedModalBtn" style="background:#aaa;">Cancel</button>
             </form>
         </div>
     </div>
-<!-- Scripts -->
+
+    <!-- Scripts -->
     <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
     <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-analytics.js"></script>
     <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-auth.js"></script>
@@ -78,194 +79,9 @@
     <script src="analytics.js"></script>
     <script src="image-upload.js"></script>
     <script src="auth-utils.js"></script>
+    <script src="insight-detail.js"></script>
     <script>
-        const db = window.db;
-        const container = document.querySelector('.container');
-        const insightTitle = document.getElementById('insightTitle');
-        const insightContent = document.getElementById('insightContent');
-
-        let relatedQuill;
-
-        // Initialize related insight modal
-        const relatedModal = document.getElementById('relatedModal');
-        const relatedForm = document.getElementById('relatedForm');
-        const cancelRelatedBtn = document.getElementById('cancelRelatedModalBtn');
-
-        function openRelatedModal() {
-            window.lastRelatedInsightContent = null; // Clear previous draft
-            if (window.tinymce && tinymce.get('relatedQuillEditor')) {
-                tinymce.get('relatedQuillEditor').remove();
-            }
-            tinymce.init({
-                selector: '#relatedQuillEditor',
-                height: 300,
-                menubar: false,
-                plugins: [
-                    'advlist', 'autolink', 'lists', 'link', 'image', 'charmap', 'preview', 'anchor',
-                    'searchreplace', 'visualblocks', 'code', 'fullscreen',
-                    'insertdatetime', 'media', 'table', 'help', 'wordcount'
-                ],
-                toolbar: [
-                    'undo redo | blocks | bold italic underline strikethrough | forecolor backcolor | alignleft aligncenter alignright alignjustify',
-                    'bullist numlist outdent indent | link image table | removeformat | help'
-                ],
-                content_style: 'body { font-family:Helvetica,Arial,sans-serif; font-size:14px }',
-                automatic_uploads: true,
-                images_upload_handler: window.ImageUpload.handler,
-                setup: function(editor) {
-                    editor.on('init', function() {
-                        if (window.lastRelatedInsightContent) {
-                            editor.setContent(window.lastRelatedInsightContent);
-                        }
-                    });
-                }
-            });
-            relatedModal.style.display = 'block';
-        }
-
-        function closeRelatedModal() {
-            relatedModal.style.display = 'none';
-            relatedForm.reset();
-            if (window.tinymce && tinymce.get('relatedQuillEditor')) {
-                tinymce.get('relatedQuillEditor').remove();
-            }
-        }
-
-        cancelRelatedBtn.onclick = closeRelatedModal;
-
-        // Handle related insight form submission
-        relatedForm.addEventListener('submit', async (e) => {
-            e.preventDefault();
-            const urlParams = new URLSearchParams(window.location.search);
-            const parentId = urlParams.get('id');
-            const collectionName = urlParams.get('collection');
-            const editorContent = tinymce.get('relatedQuillEditor').getContent();
-            if (!editorContent || editorContent.trim() === "") {
-                alert("Content cannot be empty.");
-                return;
-            }
-            window.lastRelatedInsightContent = editorContent;
-            const insightData = {
-                title: document.getElementById('relatedTitle').value,
-                content: editorContent,
-                tags: document.getElementById('relatedTags').value.split(',').map(t => t.trim()),
-                created: firebase.firestore.FieldValue.serverTimestamp(),
-                relatedTo: parentId,
-                category: collectionName === 'gospelInsights' ? 'Gospel Topics' : 
-                         collectionName === 'otherInsights' ? 'Other' : 'Scripture'
-            };
-
-            try {
-                const docRef = await db.collection(collectionName).add(insightData);
-                await db.collection(collectionName).doc(parentId).update({
-                    relatedInsights: firebase.firestore.FieldValue.arrayUnion(docRef.id)
-                });
-            } catch (err) {
-                console.error('Error saving related insight:', err);
-                alert('Failed to save related insight. ' + err.message);
-                return;
-            }
-            closeRelatedModal();
-            alert('Related insight created successfully!');
-            fetchInsight(parentId, collectionName);
-        });
-
-        const createRelatedBtn = document.getElementById('createRelatedBtn');
-
-        async function fetchInsight(id, collection) {
-            insightTitle.textContent = '';
-            insightContent.innerHTML = '<p class="loading-message">Loading...</p>';
-            try {
-                const docRef = db.collection(collection).doc(id);
-                const doc = await docRef.get();
-                if (doc.exists) {
-                    const insight = doc.data();
-                    insightTitle.textContent = insight.title;
-                    insightContent.innerHTML = sanitize(insight.content);
-                    if (window.CFMAnalytics) {
-                        window.CFMAnalytics.recordInsightView(collection, id);
-                    }
-                } else {
-                    insightTitle.textContent = "Insight not found";
-                    insightContent.innerHTML = "<p>The requested insight could not be found. It may have been moved or deleted.</p>";
-                }
-            } catch (err) {
-                console.error('Error loading insight:', err);
-                insightTitle.textContent = "Something went wrong";
-                insightContent.innerHTML = '<p class="error-message">We couldn\'t load this insight. Check your connection and try again.</p>';
-            }
-        }
-
-        container.style.display = 'none';
-
-        requireAuth().then(({ role }) => {
-            container.style.display = 'block';
-            if (isEditorOrAdmin(role)) {
-                createRelatedBtn.style.display = 'block';
-                createRelatedBtn.onclick = openRelatedModal;
-            }
-            const urlParams = new URLSearchParams(window.location.search);
-            const insightId = urlParams.get('id');
-            const collectionName = urlParams.get('collection');
-            if (insightId && collectionName) {
-                fetchInsight(insightId, collectionName);
-            } else {
-                insightTitle.textContent = "No insight specified";
-                insightContent.innerHTML = "<p>Please provide an insight ID in the URL.</p>";
-            }
-        });
-
-        // Print functionality
-        document.getElementById('printBtn').addEventListener('click', () => {
-            window.print();
-        });
-
-        // Custom table insertion function
-        function insertTable(quillInstance) {
-            const rows = prompt('Enter number of rows (1-10):', '3');
-            const cols = prompt('Enter number of columns (1-10):', '3');
-            
-            if (rows && cols) {
-                const rowCount = Math.min(Math.max(parseInt(rows), 1), 10);
-                const colCount = Math.min(Math.max(parseInt(cols), 1), 10);
-                
-                let tableHTML = '<table style="border-collapse: collapse; width: 100%; margin: 10px 0;">';
-                
-                for (let i = 0; i < rowCount; i++) {
-                    tableHTML += '<tr>';
-                    for (let j = 0; j < colCount; j++) {
-                        tableHTML += '<td style="border: 1px solid #ddd; padding: 8px; text-align: left;">';
-                        tableHTML += '&nbsp;'; // Non-breaking space to ensure cell has content
-                        tableHTML += '</td>';
-                    }
-                    tableHTML += '</tr>';
-                }
-                
-                tableHTML += '</table>';
-                
-                // Insert the table at current cursor position using a safer method
-                const range = quillInstance.getSelection();
-                if (range) {
-                    // Insert a newline first, then the table
-                    quillInstance.insertText(range.index, '\n');
-                    quillInstance.clipboard.dangerouslyPasteHTML(range.index + 1, tableHTML);
-                    // Add another newline after the table
-                    quillInstance.insertText(range.index + 1 + tableHTML.length, '\n');
-                    // Set cursor position after the table
-                    quillInstance.setSelection(range.index + 1 + tableHTML.length + 1);
-                } else {
-                    // If no selection, insert at the end
-                    const length = quillInstance.getLength();
-                    quillInstance.insertText(length, '\n');
-                    quillInstance.clipboard.dangerouslyPasteHTML(length + 1, tableHTML);
-                    quillInstance.insertText(length + 1 + tableHTML.length, '\n');
-                    quillInstance.setSelection(length + 1 + tableHTML.length + 1);
-                }
-                
-                // Ensure the editor maintains focus
-                quillInstance.focus();
-            }
-        }
+        window.CFMInsightDetail.init();
     </script>
 </body>
 </html>
