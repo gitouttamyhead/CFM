@@ -18,8 +18,13 @@ function loadEnvFiles() {
       const key = trimmed.slice(0, eq).trim();
       if (process.env[key] !== undefined) continue;
       let val = trimmed.slice(eq + 1).trim();
-      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
-        val = val.slice(1, -1);
+      if (val.startsWith('"') || val.startsWith("'")) {
+        const quote = val[0];
+        const close = val.indexOf(quote, 1);
+        val = close >= 0 ? val.slice(1, close) : val.slice(1);
+      } else {
+        const hash = val.indexOf('#');
+        if (hash >= 0) val = val.slice(0, hash).trim();
       }
       process.env[key] = val;
     }
