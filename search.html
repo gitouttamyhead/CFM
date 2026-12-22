@@ -20,13 +20,14 @@
         <div class="container" style="display:none;">
             <div class="search-container">
                 <h1>Search Insights</h1>
-                
+
                 <div class="search-box">
                     <input type="text" id="searchInput" class="search-input" placeholder="Search insights by title, content, tags, or summary..." />
                     <button id="searchBtn" class="search-btn">Search</button>
                     <button id="printBtn" class="search-btn" style="background: #28a745; display: none;">Print Results</button>
                 </div>
-                
+                <div id="searchStatus" class="search-status" aria-live="polite"></div>
+
                 <div class="search-filters">
                     <div class="filter-group">
                         <label for="categoryFilter">Category:</label>
@@ -36,21 +37,12 @@
                             <option value="New Testament">New Testament</option>
                             <option value="Book of Mormon">Book of Mormon</option>
                             <option value="Doctrine & Covenants">Doctrine & Covenants</option>
-                        </select>
-                    </div>
-                    
-                    <div class="filter-group">
-                        <label for="searchType">Search in:</label>
-                        <select id="searchType" class="filter-select">
-                            <option value="all">All Fields</option>
-                            <option value="title">Title Only</option>
-                            <option value="content">Content Only</option>
-                            <option value="tags">Tags Only</option>
-                            <option value="summary">Summary Only</option>
+                            <option value="Pearl of Great Price">Pearl of Great Price</option>
+                            <option value="Other">Other</option>
                         </select>
                     </div>
                 </div>
-                
+
                 <div id="searchResults" class="search-results">
                     <div class="no-results">
                         Enter a search term to find insights
@@ -71,255 +63,8 @@
     <script src="firebase-config.js"></script>
     <script src="analytics.js"></script>
     <script src="auth-utils.js"></script>
-    <script>
-        const db = window.db;
-        const container = document.querySelector('.container');
-        const searchInput = document.getElementById('searchInput');
-        const searchBtn = document.getElementById('searchBtn');
-        const categoryFilter = document.getElementById('categoryFilter');
-        const searchType = document.getElementById('searchType');
-        const searchResults = document.getElementById('searchResults');
-
-        let currentUserRole = null;
-        function canViewDrafts() {
-            return currentUserRole === 'admin' || currentUserRole === 'editor';
-        }
-
-        // Collections that hold insights (Scripture = insights, Gospel Topics = gospelInsights, Other = otherInsights)
-        const INSIGHT_COLLECTIONS = [
-            { name: 'insights', categoryLabel: null },
-            { name: 'gospelInsights', categoryLabel: 'Gospel Topics' },
-            { name: 'otherInsights', categoryLabel: 'Other' }
-        ];
-
-        async function performSearch() {
-            const query = searchInput.value.trim();
-            const category = categoryFilter.value;
-            const type = searchType.value;
-            
-            if (!query) {
-                searchResults.innerHTML = '<div class="no-results">Enter a search term to find insights</div>';
-                return;
-            }
-            
-            searchResults.innerHTML = '<div class="loading">Searching...</div>';
-            
-            try {
-                // Which collections to query based on category filter
-                let collectionsToQuery = INSIGHT_COLLECTIONS;
-                if (category === 'Gospel Topics') {
-                    collectionsToQuery = INSIGHT_COLLECTIONS.filter(c => c.name === 'gospelInsights');
-                } else if (category === 'Other') {
-                    collectionsToQuery = INSIGHT_COLLECTIONS.filter(c => c.name === 'otherInsights');
-                } else if (category) {
-                    // Scripture categories (Old Testament, etc.) live in 'insights'
-                    collectionsToQuery = INSIGHT_COLLECTIONS.filter(c => c.name === 'insights');
-                }
-
-                // Parallel queries to all relevant collections (non-editors query published only)
-                const snapshots = await Promise.all(
-                    collectionsToQuery.map(({ name }) => {
-                        let q = db.collection(name);
-                        if (!canViewDrafts()) q = q.where('status', '==', 'published');
-                        return q.get();
-                    })
-                );
-
-                const insights = [];
-                const publishedIdsByCol = new Map();
-                collectionsToQuery.forEach((col, i) => {
-                    const snapshot = snapshots[i];
-                    const idSet = new Set();
-                    snapshot.forEach(doc => {
-                        const data = doc.data();
-                        if (!canViewDrafts() && data.status === 'draft') return;
-                        idSet.add(doc.id);
-                        insights.push({
-                            id: doc.id,
-                            ...data,
-                            sourceCollection: col.name
-                        });
-                    });
-                    publishedIdsByCol.set(col.name, idSet);
-                });
-
-                // For non-editors, hide related insights whose parent is a draft (not in published set)
-                let toFilter = canViewDrafts()
-                    ? insights
-                    : insights.filter(insight => {
-                        if (!insight.relatedTo) return true;
-                        const idSet = publishedIdsByCol.get(insight.sourceCollection);
-                        return idSet && idSet.has(insight.relatedTo);
-                    });
-
-                // Apply category filter for scripture (insights collection has category field)
-                if (category && category !== 'Gospel Topics' && category !== 'Other') {
-                    toFilter = toFilter.filter(insight => insight.category === category);
-                }
-
-                // Client-side filter by search terms and search type
-                const searchTerms = query.toLowerCase().split(' ').filter(term => term.length > 0);
-                const filteredInsights = toFilter.filter(insight => {
-                    return searchTerms.some(term => {
-                        switch (type) {
-                            case 'title':
-                                return insight.title && insight.title.toLowerCase().includes(term);
-                            case 'content':
-                                return insight.content && insight.content.toLowerCase().includes(term);
-                            case 'tags':
-                                return insight.tags && insight.tags.some(tag => 
-                                    tag.toLowerCase().includes(term)
-                                );
-                            case 'summary':
-                                return insight.summary && insight.summary.toLowerCase().includes(term);
-                            default: // 'all'
-                                return (
-                                    (insight.title && insight.title.toLowerCase().includes(term)) ||
-                                    (insight.content && insight.content.toLowerCase().includes(term)) ||
-                                    (insight.tags && insight.tags.some(tag => tag.toLowerCase().includes(term))) ||
-                                    (insight.summary && insight.summary.toLowerCase().includes(term))
-                                );
-                        }
-                    });
-                });
-
-                displaySearchResults(filteredInsights, query);
-
-                if (window.CFMAnalytics) {
-                    window.CFMAnalytics.recordSearch(filteredInsights.length, !!category);
-                }
-                
-            } catch (error) {
-                console.error("Error searching insights:", error);
-                searchResults.innerHTML = '<div class="no-results">Error searching insights. Please try again.</div>';
-            }
-        }
-        
-        function displaySearchResults(insights, query) {
-            if (insights.length === 0) {
-                searchResults.innerHTML = `
-                    <div class="no-results">
-                        <p>No insights found for "${query}"</p>
-                        <div class="search-suggestions">
-                            <p>Try:</p>
-                            <ul>
-                                <li>Using different keywords</li>
-                                <li>Checking your spelling</li>
-                                <li>Using broader terms</li>
-                                <li>Selecting a different category</li>
-                            </ul>
-                        </div>
-                    </div>
-                `;
-                updatePrintButton(false);
-                return;
-            }
-            
-            const resultCount = insights.length;
-            let resultsHTML = `<div class="result-count">Found ${resultCount} insight${resultCount !== 1 ? 's' : ''}</div>`;
-            
-            insights.forEach(insight => {
-                const title = highlightText(insight.title, query);
-                const summary = insight.summary ? highlightText(insight.summary, query) : '';
-                const tags = insight.tags ? insight.tags.map(tag => 
-                    `<span class="result-tag">${highlightText(tag, query)}</span>`
-                ).join('') : '';
-                
-                const createdDate = insight.created ? 
-                    (insight.created.toDate ? new Date(insight.created.toDate()).toLocaleDateString() : new Date(insight.created).toLocaleDateString()) : 'Unknown date';
-                
-                const detailPage = getDetailPageUrl(insight);
-                const categoryLabel = getCategoryLabel(insight);
-                
-                const draftBadge = insight.status === 'draft' ? '<span class="draft-badge">Draft</span>' : '';
-                resultsHTML += `
-                    <div class="search-result">
-                        <a href="${detailPage}" class="result-title">${title}${draftBadge}</a>
-                        <div class="result-category">${categoryLabel}</div>
-                        ${summary ? `<div class="result-summary">${summary}</div>` : ''}
-                        ${tags ? `<div class="result-tags">${tags}</div>` : ''}
-                        <div class="result-meta">Created: ${createdDate}</div>
-                    </div>
-                `;
-            });
-            
-            searchResults.innerHTML = resultsHTML;
-            updatePrintButton(true);
-        }
-        
-        function highlightText(text, query) {
-            if (!text) return '';
-            text = typeof sanitizePlainText === 'function' ? sanitizePlainText(text) : text;
-            const searchTerms = query.toLowerCase().split(' ').filter(term => term.length > 0);
-            let highlightedText = text;
-            
-            searchTerms.forEach(term => {
-                const regex = new RegExp(`(${term})`, 'gi');
-                highlightedText = highlightedText.replace(regex, '<span class="highlight">$1</span>');
-            });
-            
-            return highlightedText;
-        }
-        
-        function getCategoryLabel(insight) {
-            if (insight.sourceCollection === 'gospelInsights') return 'Gospel Topics';
-            if (insight.sourceCollection === 'otherInsights') return 'Other';
-            return insight.category || 'Scripture';
-        }
-
-        function getDetailPageUrl(insight) {
-            const id = insight.id;
-            if (insight.sourceCollection === 'gospelInsights') {
-                return `insight-gospel.html?id=${id}&collection=gospelInsights`;
-            }
-            if (insight.sourceCollection === 'otherInsights') {
-                return `insight-other.html?id=${id}&collection=otherInsights`;
-            }
-            return `insight-scripture.html?id=${id}&collection=insights`;
-        }
-        
-        // Event listeners
-        searchBtn.addEventListener('click', performSearch);
-        searchInput.addEventListener('keypress', (e) => {
-            if (e.key === 'Enter') {
-                performSearch();
-            }
-        });
-        
-        categoryFilter.addEventListener('change', () => {
-            if (searchInput.value.trim()) {
-                performSearch();
-            }
-        });
-        
-        searchType.addEventListener('change', () => {
-            if (searchInput.value.trim()) {
-                performSearch();
-            }
-        });
-        
-        // Print functionality
-        document.getElementById('printBtn').addEventListener('click', () => {
-            window.print();
-        });
-        
-        // Update print button visibility
-        function updatePrintButton(hasResults) {
-            const printBtn = document.getElementById('printBtn');
-            printBtn.style.display = hasResults ? 'block' : 'none';
-        }
-        
-        container.style.display = 'none';
-        requireAuth().then(({ role }) => {
-            currentUserRole = role || null;
-            container.style.display = 'block';
-            if (role === 'admin') {
-                const option = document.createElement('option');
-                option.value = 'Gospel Topics';
-                option.textContent = 'Gospel Topics';
-                categoryFilter.appendChild(option);
-            }
-        });
-    </script>
+    <script src="vendor/minisearch.min.js"></script>
+    <script src="search-index.js"></script>
+    <script src="search.js"></script>
 </body>
 </html>

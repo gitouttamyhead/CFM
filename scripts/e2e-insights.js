@@ -7,6 +7,7 @@
  */
 const assert = require('assert');
 const { launch } = require('./e2e/harness');
+const { buildSearchDoc, searchDocId } = require('../search-index');
 
 const DOC_ID_SENTINEL = '__name__';
 
@@ -52,7 +53,7 @@ function buildFirebaseStub(seed, role) {
   }
 
   function isInsightCol(name) {
-    return name === 'insights' || name === 'gospelInsights' || name === 'otherInsights';
+    return name === 'insights' || name === 'gospelInsights' || name === 'otherInsights' || name === 'insightSearch';
   }
   function canEdit() { return role === 'admin' || role === 'editor'; }
   function denied() {
@@ -229,6 +230,29 @@ const test = (name, fn) => tests.push({ name, fn });
 function noErrors(page) {
   assert.deepStrictEqual(page.consoleErrors, [], 'uncaught page errors');
   assert.deepStrictEqual(page.badResponses, [], '404/500 responses from local server');
+}
+
+function withSearchIndex(seed) {
+  const next = JSON.parse(JSON.stringify(seed || {}));
+  next.insightSearch = next.insightSearch || {};
+  ['insights', 'gospelInsights', 'otherInsights'].forEach((coll) => {
+    Object.entries(next[coll] || {}).forEach(([id, data]) => {
+      next.insightSearch[searchDocId(coll, id)] = buildSearchDoc({
+        sourceCollection: coll,
+        sourceId: id,
+        data,
+      });
+    });
+  });
+  return next;
+}
+
+async function waitForSearchReady(page) {
+  await page.waitForSelector('#searchInput', { timeout: 5000 });
+  await page.waitForFunction(() => {
+    const status = document.getElementById('searchStatus');
+    return status && status.textContent === '';
+  }, null, { timeout: 5000 });
 }
 
 const SAMPLE_SEED = {
@@ -608,21 +632,19 @@ test('Detail page blocks draft & child-of-draft for users; lets admin publish an
 });
 
 test('search.html hides drafts and child-of-draft from users, shows them with badge to admins', async (h) => {
-  const userPage = await openPage(h, '/search.html', makeDraftSeed(), 'user');
-  await userPage.waitForSelector('#searchInput', { timeout: 5000 }).catch((e) => {
-    throw new Error(e.message + ' | consoleErrors=' + JSON.stringify(userPage.consoleErrors));
-  });
+  const userPage = await openPage(h, '/search.html', withSearchIndex(makeDraftSeed()), 'user');
+  await waitForSearchReady(userPage);
   await userPage.fill('#searchInput', 'Draft');
   await userPage.click('#searchBtn');
-  await userPage.waitForFunction(() => !/Searching\.\.\./.test(document.getElementById('searchResults').innerText), null, { timeout: 5000 });
+  await userPage.waitForFunction(() => !/Preparing search/.test(document.getElementById('searchResults').innerText), null, { timeout: 5000 });
   const userText = await userPage.innerText('#searchResults');
   assert.doesNotMatch(userText, /Future Week Draft/);
   assert.doesNotMatch(userText, /Upcoming Sub Draft/);
   assert.doesNotMatch(userText, /Child Of Draft Parent/);
   noErrors(userPage);
 
-  const adminPage = await openPage(h, '/search.html', makeDraftSeed(), 'admin');
-  await adminPage.waitForSelector('#searchInput', { timeout: 5000 });
+  const adminPage = await openPage(h, '/search.html', withSearchIndex(makeDraftSeed()), 'admin');
+  await waitForSearchReady(adminPage);
   await adminPage.fill('#searchInput', 'Draft');
   await adminPage.click('#searchBtn');
   await adminPage.waitForFunction(() => /Future Week Draft/.test(document.getElementById('searchResults').innerText), null, { timeout: 5000 });
@@ -630,6 +652,106 @@ test('search.html hides drafts and child-of-draft from users, shows them with ba
   assert.match(adminText, /Future Week Draft/);
   assert.ok((await adminPage.locator('#searchResults .draft-badge').count()) >= 1);
   noErrors(adminPage);
+});
+
+test('ranked search requires all terms, boosts titles, and shows snippets', async (h) => {
+  const seed = withSearchIndex({
+    insights: {
+      'title-hit': {
+        title: 'Windows of Heaven',
+        content: '<p>The windows of heaven opened in Malachi.</p>',
+        tags: ['malachi'],
+        category: 'Old Testament',
+        status: 'published',
+        created: 3000,
+        relatedTo: null,
+      },
+      'body-hit': {
+        title: 'Covenant Notes',
+        content: '<p>The windows of heaven opened after the people brought tithes.</p>',
+        tags: ['study'],
+        category: 'Old Testament',
+        status: 'published',
+        created: 2000,
+        relatedTo: null,
+      },
+      'partial': {
+        title: 'Heaven Only',
+        content: '<p>A chapter about heaven with no other keyword.</p>',
+        tags: [],
+        category: 'Old Testament',
+        status: 'published',
+        created: 1000,
+        relatedTo: null,
+      },
+    },
+    gospelInsights: {},
+    otherInsights: {},
+  });
+  const page = await openPage(h, '/search.html', seed, 'user');
+  await waitForSearchReady(page);
+  await page.fill('#searchInput', 'windows of heaven');
+  await page.waitForFunction(() => /Found \d+ insight/.test(document.getElementById('searchResults').innerText), null, { timeout: 5000 });
+  const text = await page.innerText('#searchResults');
+  assert.match(text, /Windows of Heaven/);
+  assert.match(text, /Covenant Notes/);
+  assert.doesNotMatch(text, /Heaven Only/);
+  const titles = await page.$$eval('.result-title', (els) => els.map((el) => el.textContent));
+  assert.ok(titles[0].includes('Windows of Heaven'), 'title match should rank above body-only match');
+  assert.match(await page.innerText('.result-snippet'), /windows|heaven/i);
+  noErrors(page);
+});
+
+test('search category filter includes Pearl of Great Price and hides Gospel Topics from non-admin', async (h) => {
+  const seed = withSearchIndex({
+    insights: {
+      pgp: {
+        title: 'Pearl Essay',
+        content: '<p>Abraham covenant notes</p>',
+        tags: ['abraham'],
+        category: 'Pearl of Great Price',
+        status: 'published',
+        created: 1000,
+        relatedTo: null,
+      },
+    },
+    gospelInsights: {
+      g1: {
+        title: 'Grace Topic',
+        content: '<p>Abraham and grace</p>',
+        tags: ['grace'],
+        category: 'Gospel Topics',
+        status: 'published',
+        created: 1000,
+        relatedTo: null,
+      },
+    },
+    otherInsights: {},
+  });
+  const userPage = await openPage(h, '/search.html', seed, 'user');
+  await waitForSearchReady(userPage);
+  const userOptions = await userPage.$$eval('#categoryFilter option', (els) => els.map((el) => el.value));
+  assert.ok(userOptions.includes('Pearl of Great Price'));
+  assert.ok(!userOptions.includes('Gospel Topics'));
+  await userPage.selectOption('#categoryFilter', 'Pearl of Great Price');
+  await userPage.fill('#searchInput', 'Abraham');
+  await userPage.waitForFunction(() => /Pearl Essay/.test(document.getElementById('searchResults').innerText), null, { timeout: 5000 });
+  noErrors(userPage);
+
+  const adminPage = await openPage(h, '/search.html', seed, 'admin');
+  await waitForSearchReady(adminPage);
+  const adminOptions = await adminPage.$$eval('#categoryFilter option', (els) => els.map((el) => el.value));
+  assert.ok(adminOptions.includes('Gospel Topics'));
+  noErrors(adminPage);
+});
+
+test('search falls back to collection scan when insightSearch is empty', async (h) => {
+  const page = await openPage(h, '/search.html', SAMPLE_SEED, 'user');
+  await waitForSearchReady(page);
+  await page.fill('#searchInput', 'Malachi');
+  await page.click('#searchBtn');
+  await page.waitForFunction(() => /Malachi Overview/.test(document.getElementById('searchResults').innerText), null, { timeout: 5000 });
+  noErrors(page);
 });
 
 test('index.html Recently Added skips drafts and child-of-draft for all users', async (h) => {

@@ -41,6 +41,13 @@
     background: #0056b3;
 }
 
+.search-status {
+    min-height: 1.2em;
+    margin: -18px 0 18px;
+    color: #666;
+    font-size: 14px;
+}
+
 .search-filters {
     display: flex;
     gap: 15px;
@@ -114,7 +121,8 @@
     margin-bottom: 10px;
 }
 
-.result-summary {
+.result-summary,
+.result-snippet {
     color: #666;
     margin-bottom: 10px;
     line-height: 1.5;
