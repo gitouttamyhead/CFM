@@ -408,6 +408,14 @@ test('Add main insight and add related insight both persist and render', async (
   await page.click('#insightForm button[type="submit"]');
   await page.waitForTimeout(150);
   assert.match(await page.innerText('#insights-list'), /New Note/);
+  const newSearch = await page.evaluate(() => {
+    const insight = Object.entries(window.__store.otherInsights).find(([, d]) => d.title === 'New Note');
+    const search = insight && window.__store.insightSearch['otherInsights_' + insight[0]];
+    return search || null;
+  });
+  assert.ok(newSearch, 'saving a main insight should upsert insightSearch');
+  assert.strictEqual(newSearch.searchText, 'Hello');
+  assert.strictEqual(newSearch.status, 'published');
 
   await page.click('.main-insight button[data-action="add-related"][data-id="o-main"]');
   await page.waitForTimeout(50);
@@ -418,6 +426,12 @@ test('Add main insight and add related insight both persist and render', async (
   assert.match(await page.innerText('#insights-list'), /Child Note/);
   const parent = await page.evaluate(() => window.__store.otherInsights['o-main']);
   assert.strictEqual(parent.relatedInsights.length, 1);
+  const childSearch = await page.evaluate(() => {
+    const child = Object.entries(window.__store.otherInsights).find(([, d]) => d.title === 'Child Note');
+    return child ? window.__store.insightSearch['otherInsights_' + child[0]] : null;
+  });
+  assert.ok(childSearch, 'saving a related insight should upsert insightSearch');
+  assert.strictEqual(childSearch.relatedTo, 'o-main');
   noErrors(page);
 });
 
@@ -433,6 +447,8 @@ test('Delete related insight removes child and updates parent relatedInsights', 
   }));
   assert.strictEqual(state.child, undefined);
   assert.deepStrictEqual(state.parentRefs, []);
+  const deletedSearch = await page.evaluate(() => window.__store.insightSearch && window.__store.insightSearch['insights_ot-sub']);
+  assert.strictEqual(deletedSearch, undefined, 'deleting a related insight should remove its search doc');
   noErrors(page);
 });
 
@@ -464,6 +480,12 @@ test('Detail page Create Related Insight saves and attaches to parent', async (h
   await page.waitForTimeout(150);
   const refs = await page.evaluate(() => window.__store.insights['ot-main'].relatedInsights);
   assert.strictEqual(refs.length, 2);
+  const detailChildSearch = await page.evaluate(() => {
+    const child = Object.entries(window.__store.insights).find(([, d]) => d.title === 'Deep Dive');
+    return child ? window.__store.insightSearch['insights_' + child[0]] : null;
+  });
+  assert.ok(detailChildSearch, 'detail-page related save should upsert insightSearch');
+  assert.strictEqual(detailChildSearch.searchText, 'Notes');
   noErrors(page);
 });
 
@@ -492,10 +514,12 @@ test('Admin can save a new insight as draft, sees badge, and quick-publishes wit
   await page.waitForTimeout(150);
   assert.strictEqual(await page.locator('.insight-card--draft').count(), 0);
   const after = await page.evaluate(() => {
-    const doc = Object.values(window.__store.otherInsights).find((d) => d.title === 'WIP Lesson');
-    return { status: doc.status, created: doc.created };
+    const entry = Object.entries(window.__store.otherInsights).find(([, d]) => d.title === 'WIP Lesson');
+    const search = entry && window.__store.insightSearch['otherInsights_' + entry[0]];
+    return { status: entry[1].status, created: entry[1].created, searchStatus: search && search.status };
   });
   assert.strictEqual(after.status, 'published');
+  assert.strictEqual(after.searchStatus, 'published', 'quick publish should update insightSearch status');
   assert.ok(after.created !== createdBefore.created, 'publish should stamp fresh created timestamp');
   noErrors(page);
 });
@@ -521,9 +545,14 @@ test('Editing a published insight preserves created timestamp; Move to Draft unp
   await page.waitForSelector('#insightModal[style*="block"]');
   await page.click('#saveDraftBtn');
   await page.waitForTimeout(150);
-  const moved = await page.evaluate(() => window.__store.insights['ot-main']);
-  assert.strictEqual(moved.status, 'draft');
-  assert.strictEqual(moved.created, 2000, 'moving published doc to draft must preserve created timestamp');
+  const moved = await page.evaluate(() => ({
+    insight: window.__store.insights['ot-main'],
+    search: window.__store.insightSearch && window.__store.insightSearch['insights_ot-main']
+  }));
+  assert.strictEqual(moved.insight.status, 'draft');
+  assert.ok(moved.search, 'Move to Draft should keep a search doc');
+  assert.strictEqual(moved.search.status, 'draft');
+  assert.strictEqual(moved.insight.created, 2000, 'moving published doc to draft must preserve created timestamp');
   noErrors(page);
 });
 

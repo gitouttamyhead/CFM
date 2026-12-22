@@ -9,7 +9,7 @@
  * - Create Related Insight modal offers both Publish and Save as Draft.
  *
  * Depends on: window.db, firebase, tinymce, window.ImageUpload, sanitize(),
- * requireAuth(), isEditorOrAdmin(), and optional window.CFMAnalytics.
+ * requireAuth(), isEditorOrAdmin(), optional window.CFMAnalytics, and window.CFMSearchIndex.
  */
 (function () {
     'use strict';
@@ -36,6 +36,13 @@
 
         function canEdit() {
             return currentUserRole === 'admin' || currentUserRole === 'editor';
+        }
+
+        function searchIndex() {
+            if (!window.CFMSearchIndex) {
+                throw new Error('Search index helper failed to load.');
+            }
+            return window.CFMSearchIndex;
         }
 
         // Inject Save as Draft button next to Publish in the Create Related modal.
@@ -87,6 +94,12 @@
                             created: now,
                             updatedAt: now
                         });
+                        try {
+                            await searchIndex().syncInsight(db, collection, id);
+                        } catch (searchErr) {
+                            console.error('Error updating search index after publish:', searchErr);
+                            alert('Insight published, but search index update failed. ' + searchErr.message);
+                        }
                         fetchInsight(id, collection);
                     } catch (err) {
                         console.error('Error publishing insight:', err);
@@ -188,6 +201,12 @@
                     await db.collection(collectionName).doc(parentId).update({
                         relatedInsights: firebase.firestore.FieldValue.arrayUnion(docRef.id)
                     });
+                    try {
+                        await searchIndex().syncInsight(db, collectionName, docRef.id);
+                    } catch (searchErr) {
+                        console.error('Error updating search index after related save:', searchErr);
+                        alert('Related insight saved, but search index update failed. ' + searchErr.message);
+                    }
                 } catch (err) {
                     console.error('Error saving related insight:', err);
                     alert('Failed to save related insight. ' + err.message);

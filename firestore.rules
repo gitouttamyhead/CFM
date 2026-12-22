@@ -156,6 +156,14 @@ service cloud.firestore {
 
     }
 
+    match /insightSearch/{docId} {
+
+      allow read: if request.auth != null && (isEditorOrAdmin() || resource.data.status == 'published');
+
+      allow create, update, delete: if isEditorOrAdmin();
+
+    }
+
 
 
     // General Conference outlines (Conference Companion import; admin write only)

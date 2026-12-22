@@ -8,7 +8,8 @@
  * - `created` is set on creation and when a draft is published for the first time (so editing an
  *   already-published post does not bump it to the top of Recently Added).
  *
- * Depends on: window.db, firebase, tinymce, window.ImageUpload, sanitize(), requireAuth(), isEditorOrAdmin().
+ * Depends on: window.db, firebase, tinymce, window.ImageUpload, sanitize(), requireAuth(), isEditorOrAdmin(),
+ * and window.CFMSearchIndex (search-index.js) so saves stay in sync with insightSearch.
  */
 (function () {
     'use strict';
@@ -97,6 +98,21 @@
 
         function canEdit() {
             return currentUserRole === 'admin' || currentUserRole === 'editor';
+        }
+
+        function searchIndex() {
+            if (!window.CFMSearchIndex) {
+                throw new Error('Search index helper failed to load.');
+            }
+            return window.CFMSearchIndex;
+        }
+
+        async function syncSearchDoc(id) {
+            await searchIndex().syncInsight(db, collectionName, id);
+        }
+
+        async function removeSearchDocs(ids) {
+            await searchIndex().removeInsights(db, collectionName, ids);
         }
 
         function detailHref(id) {
@@ -379,6 +395,12 @@
                     created: firebase.firestore.FieldValue.serverTimestamp(),
                     updatedAt: firebase.firestore.FieldValue.serverTimestamp()
                 });
+                try {
+                    await syncSearchDoc(id);
+                } catch (searchErr) {
+                    console.error('Error updating search index after publish:', searchErr);
+                    alert('Insight published, but search index update failed. ' + searchErr.message);
+                }
                 fetchInsights(false);
             } catch (err) {
                 console.error('Error publishing insight:', err);
@@ -391,9 +413,11 @@
             if (!doc.exists) return;
             var data = doc.data();
 
+            var deletedIds = [];
             if (data.relatedTo) {
                 if (!confirm('Delete this related insight?')) return;
                 await db.collection(collectionName).doc(id).delete();
+                deletedIds.push(id);
                 await db
                     .collection(collectionName)
                     .doc(data.relatedTo)
@@ -413,8 +437,16 @@
                 if (!confirm(msg)) return;
                 for (var i = 0; i < children.length; i++) {
                     await db.collection(collectionName).doc(children[i]).delete().catch(function () {});
+                    deletedIds.push(children[i]);
                 }
                 await db.collection(collectionName).doc(id).delete();
+                deletedIds.push(id);
+            }
+            try {
+                await removeSearchDocs(deletedIds);
+            } catch (searchErr) {
+                console.error('Error deleting search index docs:', searchErr);
+                alert('Insight deleted, but search index cleanup failed. ' + searchErr.message);
             }
             fetchInsights(false);
         }
@@ -510,6 +542,12 @@
                 console.error('Error saving insight:', err);
                 alert('Failed to save insight. ' + err.message);
                 return;
+            }
+            try {
+                await syncSearchDoc(insightId);
+            } catch (searchErr) {
+                console.error('Error updating search index after save:', searchErr);
+                alert('Insight saved, but search index update failed. ' + searchErr.message);
             }
             closeModal();
             fetchInsights(false);
