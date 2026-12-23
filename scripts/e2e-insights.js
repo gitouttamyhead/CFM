@@ -654,6 +654,25 @@ test('search.html hides drafts and child-of-draft from users, shows them with ba
   noErrors(adminPage);
 });
 
+test('related search results show a link to the parent insight', async (h) => {
+  const page = await openPage(h, '/search.html', withSearchIndex(SAMPLE_SEED), 'user');
+  await waitForSearchReady(page);
+  await page.fill('#searchInput', 'Windows of Heaven');
+  await page.waitForFunction(() => /Windows of Heaven/.test(document.getElementById('searchResults').innerText), null, { timeout: 5000 });
+  const relatedCard = page.locator('.search-result', { hasText: 'Windows of Heaven' });
+  assert.match(await relatedCard.innerText(), /Related to:\s*Malachi Overview/);
+  const parentHref = await relatedCard.locator('.result-meta a').getAttribute('href');
+  assert.strictEqual(parentHref, 'insight-scripture.html?id=ot-main&collection=insights');
+  const mainPage = await openPage(h, '/search.html', withSearchIndex(SAMPLE_SEED), 'user');
+  await waitForSearchReady(mainPage);
+  await mainPage.fill('#searchInput', 'Malachi Overview');
+  await mainPage.waitForFunction(() => /Malachi Overview/.test(document.getElementById('searchResults').innerText), null, { timeout: 5000 });
+  const mainCard = mainPage.locator('.search-result', { hasText: 'Malachi Overview' }).first();
+  assert.doesNotMatch(await mainCard.innerText(), /Related to:/);
+  noErrors(page);
+  noErrors(mainPage);
+});
+
 test('ranked search requires all terms, boosts titles, and shows snippets', async (h) => {
   const seed = withSearchIndex({
     insights: {

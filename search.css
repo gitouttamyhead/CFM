@@ -149,6 +149,15 @@
     color: #999;
 }
 
+.result-meta a {
+    color: #007bff;
+    text-decoration: none;
+}
+
+.result-meta a:hover {
+    text-decoration: underline;
+}
+
 .highlight {
     background: #fff3cd;
     padding: 1px 2px;

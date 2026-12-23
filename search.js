@@ -43,6 +43,7 @@
     var usingFallback = false;
     var miniSearch = null;
     var docsById = {};
+    var parentLookup = {};
     var typeaheadTimer = null;
     var lastRecordedQuery = '';
 
@@ -213,7 +214,11 @@
             }
         });
         docsById = {};
-        docs.forEach(function (doc) { docsById[doc.id] = doc; });
+        parentLookup = {};
+        docs.forEach(function (doc) {
+            docsById[doc.id] = doc;
+            parentLookup[doc.sourceCollection + ':' + doc.sourceId] = doc;
+        });
         if (docs.length) engine.addAll(docs);
         miniSearch = engine;
     }
@@ -337,6 +342,14 @@
         return 'insight-scripture.html?id=' + encodeURIComponent(id) + '&collection=insights';
     }
 
+    function parentMetaHtml(doc) {
+        if (!doc.relatedTo) return '';
+        var parent = parentLookup[doc.sourceCollection + ':' + doc.relatedTo];
+        if (!parent || !parent.title) return '';
+        return 'Related to: <a href="' + escapeHtml(getDetailPageUrl(parent)) + '">' +
+            escapeHtml(plain(parent.title)) + '</a> · ';
+    }
+
     function displaySearchResults(results, query, terms) {
         if (!results.length) {
             searchResults.innerHTML =
@@ -371,7 +384,7 @@
                 '<div class="result-category">' + escapeHtml(getCategoryLabel(doc)) + '</div>' +
                 (snippet ? '<div class="result-snippet">' + snippet + '</div>' : '') +
                 (tags ? '<div class="result-tags">' + tags + '</div>' : '') +
-                '<div class="result-meta">Created: ' + createdDate + '</div>' +
+                '<div class="result-meta">' + parentMetaHtml(doc) + 'Created: ' + createdDate + '</div>' +
                 '</div>';
         });
         searchResults.innerHTML = html;
@@ -396,13 +409,14 @@
 
         var insights = [];
         var publishedIdsByCol = {};
+        parentLookup = {};
         collectionsToQuery.forEach(function (col, i) {
             var idSet = {};
             snapshots[i].forEach(function (doc) {
                 var data = doc.data() || {};
                 if (!canViewDrafts() && data.status === 'draft') return;
                 idSet[doc.id] = true;
-                insights.push({
+                var item = {
                     id: col.name + '_' + doc.id,
                     sourceId: doc.id,
                     sourceCollection: col.name,
@@ -415,7 +429,9 @@
                     status: data.status === 'draft' ? 'draft' : 'published',
                     relatedTo: data.relatedTo || null,
                     created: tsMillis(data.created)
-                });
+                };
+                insights.push(item);
+                parentLookup[col.name + ':' + doc.id] = item;
             });
             publishedIdsByCol[col.name] = idSet;
         });
