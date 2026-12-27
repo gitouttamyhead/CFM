@@ -28,7 +28,7 @@ service cloud.firestore {
 
 
 
-    function isOwnLastLoginUpdate() {
+    function isOwnLastLoginUpdate(userId) {
 
       return request.auth != null
 
@@ -102,7 +102,7 @@ service cloud.firestore {
 
 
 
-    function isValidUserCreate() {
+    function isValidUserCreate(userId) {
 
       return request.auth != null
 
@@ -190,9 +190,9 @@ service cloud.firestore {
 
       allow read: if request.auth != null && (request.auth.uid == userId || isAdmin());
 
-      allow create: if isValidUserCreate();
+      allow create: if isValidUserCreate(userId);
 
-      allow update: if isAdmin() || isOwnLastLoginUpdate();
+      allow update: if isAdmin() || isOwnLastLoginUpdate(userId);
 
       allow delete: if isAdmin();
 
