@@ -35,6 +35,15 @@ const PAGES = [
   '/data/bom-timeline.json',
 ];
 
+// Repo files that the deployed site must not serve.
+const PRIVATE_FILES = [
+  '/package.json',
+  '/firestore.rules',
+  '/config/rs-personas-lehi.json',
+  '/scripts/build-site.js',
+  '/serve.js',
+];
+
 async function run() {
   let failed = 0;
   for (const path of PAGES) {
@@ -52,7 +61,19 @@ async function run() {
       failed++;
     }
   }
-  process.exit(failed > 0 ? 1 : 0);
+  if (!/localhost|127\.0\.0\.1/.test(BASE_URL)) {
+    for (const path of PRIVATE_FILES) {
+      const url = BASE_URL.replace(/\/$/, '') + path;
+      const res = await fetch(url);
+      if (res.ok) {
+        console.error(`FAIL exposed ${url}`);
+        failed++;
+      } else {
+        console.log(`OK hidden ${url}`);
+      }
+    }
+  }
+  process.exitCode = failed > 0 ? 1 : 0;
 }
 
 run();

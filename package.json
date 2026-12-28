@@ -2,6 +2,7 @@
   "name": "cfm",
   "version": "1.0.0",
   "scripts": {
+    "build": "node scripts/build-site.js",
     "test": "node scripts/smoke-test.js",
     "test:e2e": "node scripts/e2e-timeline.js",
     "test:e2e:insights": "node scripts/e2e-insights.js",

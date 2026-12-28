@@ -1,8 +1,8 @@
 # Come Follow Me Insights - Netlify config
 
 [build]
-  command = "node scripts/generate-firebase-config.js"
-  publish = "."
+  command = "node scripts/build-site.js"
+  publish = "dist"
 
 [[redirects]]
   from = "/search"

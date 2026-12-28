@@ -12,7 +12,7 @@ A simple web app for ward members and teachers to browse, search, and contribute
 - **Frontend:** Vanilla HTML/CSS/JS, no framework. Shared nav and styles loaded from `nav.html`, `nav.css`, `shared.css`.
 - **Auth & database:** Firebase Authentication (email/password), Firestore.
 - **Rich text:** TinyMCE (CDN) for insight content.
-- **Hosting:** Netlify (static site). Build runs a script to generate `firebase-config.js` from env vars.
+- **Hosting:** Netlify (static site). Build generates `firebase-config.js` from env vars and publishes only the `dist/` folder.
 
 ## Setup
 
@@ -46,6 +46,7 @@ The app loads TinyMCE from the Tiny Cloud CDN. The API key is in `tinymce-loader
 ### 5. Deploy to Netlify
 
 - Connect the repo to Netlify; the repo’s `netlify.toml` defines build command and publish directory.
+- `scripts/build-site.js` copies only public files into `dist/`. Root `*.html`, `*.css`, and `*.js` files are included automatically. Add any new public asset (images, JSON, other folders) to its `FILES` list, or the build fails when a page references it.
 - Set **FIREBASE_*** in Netlify environment variables.
 - Optional: see [NETLIFY_AUTODEPLOY.md](NETLIFY_AUTODEPLOY.md) for linking GitHub and auto-deploys.
 
@@ -71,7 +72,8 @@ Security is enforced by Firestore rules; see `firestore.rules` and [FIRESTORE_RU
 
 ## Scripts
 
-- `node scripts/generate-firebase-config.js` — Builds `firebase-config.js` from env vars (used by Netlify build).
+- `node scripts/generate-firebase-config.js` — Builds `firebase-config.js` from env vars.
+- `npm run build` — Builds the publishable `dist/` folder (used by Netlify).
 - `npm run backup` — Exports Firestore data (see `scripts/export-firestore.js` if present).
 - `npm test` — Smoke tests: fetches key pages and checks for 200. Set `BASE_URL` to the site (e.g. `BASE_URL=https://yoursite.netlify.app npm test`). For local, run a server first (e.g. `npx serve -p 8888`) then `BASE_URL=http://localhost:8888 npm test`. Requires Node 18+.
 
