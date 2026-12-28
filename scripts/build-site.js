@@ -17,6 +17,7 @@ const EXCLUDED = ['serve.js'];
 const FILES = [
   'manifest.json',
   'favicon.svg',
+  'apple-touch-icon.png',
   'vendor/minisearch.min.js',
   'vendor/minisearch.LICENSE.txt',
   'data/bible-context-meta.json',
